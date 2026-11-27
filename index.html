@@ -380,7 +380,11 @@ function show(i){
   const idx = Math.max(0, Math.min(Number(rng.max), Number(i)));
   const it  = view[idx];
   img.src = it.url;
-  meta.innerHTML = `<b>${it.ts || ''}</b> &nbsp; <code>${it.name}</code>`;
+  const timestamp = document.createElement('b');
+  timestamp.textContent = it.ts || '';
+  const filename = document.createElement('code');
+  filename.textContent = it.name;
+  meta.replaceChildren(timestamp, ' \u00a0 ', filename);
   preloadFrom(idx+1);
 }
 function tick(){

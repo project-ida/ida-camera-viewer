@@ -26,8 +26,9 @@ $re = '/(\d{8})_(\d{6})/';
 
 $dir = @scandir($IMG_DIR);
 if ($dir === false) {
+  error_log('Camera viewer cannot read image directory: ' . $IMG_DIR);
   http_response_code(500);
-  echo json_encode(['error'=>"Cannot read directory: $IMG_DIR"]);
+  echo json_encode(['error' => 'Camera images are unavailable.']);
   exit;
 }
 
