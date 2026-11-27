@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Timelapse Slider</title>
+
+<!-- jQuery + Bootstrap (for small icon buttons) -->
+<script src="https://code.jquery.com/jquery-3.6.0.min.js" crossorigin="anonymous"></script>
+<link rel="stylesheet" href="https://maxcdn.bootstrapcdn.com/bootstrap/3.3.7/css/bootstrap.min.css">
+<script src="https://maxcdn.bootstrapcdn.com/bootstrap/3.3.7/js/bootstrap.min.js"></script>
+
+<!-- Flatpickr (no seconds) -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/flatpickr/4.5.1/flatpickr.min.css" />
+<script src="https://cdnjs.cloudflare.com/ajax/libs/flatpickr/4.5.1/flatpickr.min.js"></script>
+
+<style>
+  :root{
+    --frame-max-w: 720px; /* don't upscale images wider than source */
+  }
+  body{font:16px/1.45 system-ui,Segoe UI,Roboto,sans-serif;margin:24px;color:#111}
+  .wrap{max-width:1150px;margin:auto}
+  h1{margin:0 0 6px}
+
+  /* Header: folder name + range */
+  #folderRow{display:flex;gap:14px;margin:0 0 14px;flex-wrap:wrap}
+  #folderInfo{display:flex;flex-direction:column;gap:6px}
+  .tinylabel{font-weight:600; font-size:14px; display:block; margin-bottom:2px}
+  #folderRange{color:#444}
+  #refresh{padding:4px 8px;font-size:14px; width:max-content}
+
+  /* Controls row */
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .picker-wrap {display:inline-flex; align-items:center; gap:4px;}
+  .picker-wrap .form-control {width: 200px;}      /* shorter fields */
+  #gran { width: 45px; }
+
+  #meta{margin:6px 0 8px;color:#333}
+  input[type=range]{width:100%;margin:10px 0}
+
+  /* Frame area: limit to native 720 width and left-align */
+  .frame-wrap{max-width:var(--frame-max-w);}
+  .frame-wrap img{display:block; width:100%; height:auto; background:#eee; border-radius:8px}
+
+  /* Loader */
+  #loader{
+    position:fixed; inset:0; display:flex; align-items:center; justify-content:center;
+    background:rgba(255,255,255,.9); z-index:9999; font:16px system-ui,Segoe UI,Roboto,sans-serif;
+  }
+</style>
+
+<body>
+<div class="wrap">
+  <h1>Timelapse Slider</h1>
+
+  <div id="folderRow">
+    <div id="folderInfo">
+      <div>
+        <span class="tinylabel">Folder name</span>
+        <!-- folder name styled like filenames -->
+        <code id="folderName"></code>
+      </div>
+      <div>
+        <span class="tinylabel">Folder range</span>
+        <div id="folderRange"></div>
+        <!-- Refresh button AFTER the folder range -->
+        <button id="refresh" class="btn btn-default btn-sm" aria-label="Refresh and reload new images" title="Refresh and reload new images" style="margin-top:6px">
+          <span class="glyphicon glyphicon-refresh"></span> Refresh
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="row">
+    <label>Selected start
+      <span class="picker-wrap">
+        <input id="start" type="text" class="form-control" placeholder="YYYY-MM-DD HH:MM">
+        <button id="startCal"  class="btn btn-default btn-sm" title="Open calendar"><span class="glyphicon glyphicon-calendar"></span></button>
+        <button id="startClear" class="btn btn-default btn-sm" title="Clear"><span class="glyphicon glyphicon-remove"></span></button>
+      </span>
+    </label>
+
+    <label>Selected end
+      <span class="picker-wrap">
+        <input id="end" type="text" class="form-control" placeholder="(blank = latest)">
+        <button id="endCal"  class="btn btn-default btn-sm" title="Open calendar"><span class="glyphicon glyphicon-calendar"></span></button>
+        <button id="endClear" class="btn btn-default btn-sm" title="Clear"><span class="glyphicon glyphicon-remove"></span></button>
+      </span>
+    </label>
+
+    <label>Granularity
+      <input id="gran" type="number" value="1" min="1" max="10000">
+    </label>
+
+    <!-- frames count BELOW the granularity field -->
+    <span id="count" class="text-muted"></span>
+
+    <button id="apply" class="btn btn-primary">Apply</button>
+  </div>
+
+  <div class="frame-wrap">
+    <div id="meta"></div>
+    <input id="rng" type="range" min="0" max="0" value="0" step="1" disabled>
+    <img id="img" alt="frame">
+  </div>
+
+  <div class="row" style="margin-top:8px">
+    <button id="play"  class="btn btn-default" disabled>Play</button>
+    <button id="pause" class="btn btn-default" disabled>Pause</button>
+    <label>FPS <input id="fps" type="number" value="24" min="1" max="60" style="width:70px"></label>
+  </div>
+</div>
+
+<!-- Loading overlay -->
+<div id="loader" style="display:none">
+  <div style="min-width:280px; text-align:center;">
+    <div style="font-weight:600; margin-bottom:8px">Preparing frames…</div>
+    <div id="loadText" style="margin-bottom:8px">0%</div>
+    <div style="height:8px; background:#e5e7eb; border-radius:999px; overflow:hidden">
+      <div id="loadBar" style="height:100%; width:0%; background:#3b82f6"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* DOM refs */
+const rng    = document.getElementById('rng');
+const img    = document.getElementById('img');
+const meta   = document.getElementById('meta');
+const fpsInp = document.getElementById('fps');
+const startI = document.getElementById('start');
+const endI   = document.getElementById('end');
+const granInp= document.getElementById('gran');
+const count  = document.getElementById('count');
+const folderRange = document.getElementById('folderRange');
+const refreshBtn  = document.getElementById('refresh');
+
+const loader   = document.getElementById('loader');
+const loadBar  = document.getElementById('loadBar');
+const loadText = document.getElementById('loadText');
+
+/* State */
+let all = [], view = [], fpsVal = 24;
+let globalFirst = null, globalLast = null;
+
+/* Tunables */
+const BUFFER_AHEAD         = 60;
+const PRELOAD_FIRST_N      = 300;  // after sampling
+const PRELOAD_CONCURRENCY  = 12;
+
+/* Cache: url -> HTMLImageElement */
+const cache = new Map();
+
+/* ---------- Flatpickr (no seconds) ---------- */
+const FP_OPTS = {
+  enableTime: true,
+  enableSeconds: false,
+  time_24hr: true,
+  allowInput: true,
+  dateFormat: "Y-m-d H:i",   // no seconds
+  minuteIncrement: 1
+};
+const fpStart = flatpickr(startI, FP_OPTS);
+const fpEnd   = flatpickr(endI,   FP_OPTS);
+
+document.getElementById('startCal').onclick  = () => fpStart.open();
+document.getElementById('endCal').onclick    = () => fpEnd.open();
+document.getElementById('startClear').onclick= () => { fpStart.clear(); startI.value=''; writeSettingsToURL(); };
+document.getElementById('endClear').onclick  = () => { fpEnd.clear();   endI.value='';   writeSettingsToURL(); };
+
+/* ---------- Helpers ---------- */
+function setUIEnabled(enabled){
+  [fpsInp, document.getElementById('apply'), granInp,
+   startI, endI, document.getElementById('startCal'), document.getElementById('endCal'),
+   document.getElementById('startClear'), document.getElementById('endClear')
+  ].forEach(el => el.disabled = !enabled);
+}
+function enablePlaybackControls(on){
+  rng.disabled = !on;
+  document.getElementById('play').disabled  = !on;
+  document.getElementById('pause').disabled = !on;
+}
+function showNoFrames() {
+  view = [];
+  rng.min = 0; rng.max = 0; rng.value = 0;
+  enablePlaybackControls(false);
+  count.textContent = '0 frames';
+  meta.textContent = 'No frames';
+  img.removeAttribute('src');   // prevents broken image icon
+  loader.style.display = 'none';
+  setUIEnabled(true);           // keep UI usable so user can correct dates
+}
+function fmtToMinutes(ts) {
+  // Keep "YYYY-MM-DD HH:MM" if the input is "YYYY-MM-DD HH:MM:SS"
+  const m = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2})/.exec(ts || "");
+  return m ? m[1] : ts || "";
+}
+
+/* ---------- URL sync ---------- */
+function readSettingsFromURL(){
+  const p = new URLSearchParams(location.search);
+  const s = p.get('start');
+  const e = p.get('end');
+  const stepParam = p.get('step');
+  const fpsParam  = p.get('fps');
+
+  if (s) { startI.value = s; fpStart.setDate(s, true); }
+  if (e) { endI.value   = e; fpEnd.setDate(e, true);   }
+  if (stepParam && !isNaN(+stepParam) && +stepParam >= 1) {
+    granInp.value = String(Math.floor(+stepParam));
+  }
+  if (fpsParam && !isNaN(+fpsParam) && +fpsParam >= 1) {
+    fpsInp.value = String(Math.min(60, Math.max(1, Math.floor(+fpsParam))));
+  }
+}
+function writeSettingsToURL(){
+  const p = new URLSearchParams(location.search);
+  if (startI.value) p.set('start', startI.value); else p.delete('start');
+  // If end is blank, omit it => backend uses latest
+  if (endI.value)   p.set('end',   endI.value);   else p.delete('end');
+  const step = Math.max(1, Math.floor(Number(granInp.value) || 1));
+  p.set('step', String(step));
+  const fps = Math.min(60, Math.max(1, Math.floor(Number(fpsInp.value) || 24)));
+  p.set('fps', String(fps));
+  history.replaceState(null, '', location.pathname + '?' + p.toString());
+}
+
+/* ---------- Granularity ---------- */
+function currentStep(){
+  let s = Number(granInp.value);
+  if (!Number.isFinite(s) || s < 1) s = 1;
+  s = Math.floor(s);
+  granInp.value = String(s);
+  return s;
+}
+function applyGranularity(list){
+  const s = currentStep();
+  if (s === 1) return list.slice();
+  const out = [];
+  for (let i = 0; i < list.length; i += s) out.push(list[i]);
+  return out;
+}
+
+/* ---------- Preloading & decoding ---------- */
+function decodeImage(url){
+  return new Promise((resolve,reject)=>{
+    const cached = cache.get(url);
+    if (cached && cached.complete) {
+      if (typeof cached.decode === 'function') {
+        cached.decode().then(()=>resolve(url)).catch(()=>resolve(url));
+      } else { resolve(url); }
+      return;
+    }
+    const im = new Image();
+    im.decoding = 'async';
+    im.loading  = 'eager';
+    im.fetchPriority = 'high';
+    im.onload = () => {
+      cache.set(url, im);
+      if (typeof im.decode === 'function') {
+        im.decode().then(()=>resolve(url)).catch(()=>resolve(url));
+      } else { resolve(url); }
+    };
+    im.onerror = (e)=> reject(e);
+    im.src = url;
+  });
+}
+async function preloadList(urls, {concurrency=8, onProgress}={}){
+  let done = 0;
+  const q = urls.slice();
+  const workers = new Array(Math.min(concurrency, q.length)).fill(0).map(async ()=>{
+    while(q.length){
+      const u = q.shift();
+      try { await decodeImage(u); } catch(_) {}
+      done++;
+      if (onProgress) onProgress(done, urls.length);
+    }
+  });
+  await Promise.all(workers);
+}
+function preloadFrom(startIdx){
+  for (let i = startIdx; i < Math.min(view.length, startIdx + BUFFER_AHEAD); i++){
+    const u = view[i].url;
+    if (!cache.has(u)){
+      const im = new Image();
+      im.decoding = 'async';
+      im.loading  = 'eager';
+      im.src = u;
+      cache.set(u, im);
+    }
+  }
+}
+
+/* ---------- Data load ---------- */
+function toImagesQuery(){
+  const params = [];
+  if (startI.value) params.push(`start=${encodeURIComponent(startI.value)}`);
+  if (endI.value)   params.push(`end=${encodeURIComponent(endI.value)}`); // blank => latest
+  return params.join('&');
+}
+
+async function loadList(){
+  stopPlay();
+  setUIEnabled(false);
+  loader.style.display = 'flex';
+  loadBar.style.width = '0%'; loadText.textContent = '0%';
+  cache.clear();
+
+  writeSettingsToURL();
+
+  // Early validation: if both present and start > end → show empty state
+  const sVal = startI.value ? new Date(startI.value) : null;
+  const eVal = endI.value   ? new Date(endI.value)   : null;
+  if (sVal && eVal && sVal.getTime() > eVal.getTime()) {
+    console.warn('[loadList] start > end; showing empty state');
+    showNoFrames();
+    return;
+  }
+
+  const url = 'images.php' + (toImagesQuery() ? `?${toImagesQuery()}` : '');
+  const j = await fetch(url, {cache: 'no-store'}).then(r=>r.json()).catch(_ => ({items:[]}));
+
+  // Folder name + range (and clamp the pickers)
+  if (j.folder_name) {
+    document.getElementById('folderName').textContent = j.folder_name;
+  }
+  if (j.global_first_ts && j.global_last_ts) {
+    globalFirst = j.global_first_ts;
+    globalLast  = j.global_last_ts;
+    folderRange.textContent = `${globalFirst} → ${globalLast}`;
+    fpStart.set('minDate', globalFirst); fpStart.set('maxDate', globalLast);
+    fpEnd.set('minDate',   globalFirst); fpEnd.set('maxDate',   globalLast);
+    if (!endI.value) endI.placeholder = '(latest: ' + fmtToMinutes(globalLast) + ')';
+  } else {
+    folderRange.textContent = '—';
+  }
+
+  all = j.items || [];
+  view = applyGranularity(all);
+
+  if (!view.length){
+    showNoFrames();
+    return;
+  }
+
+  // initialize slider & counters
+  rng.min = 0; rng.max = Math.max(0, view.length-1); rng.value = 0;
+  count.textContent = `${view.length} / ${all.length} frames`;
+  enablePlaybackControls(true);
+
+  // seed inputs if empty
+  if (!startI.value) { startI.value = (view[0].ts||''); fpStart.setDate(startI.value, true); }
+  writeSettingsToURL();
+
+  // first frame + preload
+  await decodeImage(view[0].url);
+  show(0);
+
+  const N = Math.min(PRELOAD_FIRST_N, view.length);
+  const urls = view.slice(0, N).map(it => it.url);
+  await preloadList(urls, {
+    concurrency: PRELOAD_CONCURRENCY,
+    onProgress: (done,total)=>{
+      const pct = Math.round((done/total)*100);
+      loadBar.style.width = pct + '%';
+      loadText.textContent = `Decoded ${done}/${total} (${pct}%)`;
+    }
+  });
+
+  loader.style.display = 'none';
+  setUIEnabled(true);
+
+  const rest = view.slice(N).map(it => it.url);
+  preloadList(rest, {concurrency: PRELOAD_CONCURRENCY});
+  preloadFrom(1);
+}
+
+/* ---------- Rendering & playback ---------- */
+function show(i){
+  if (!view.length) return;
+  const idx = Math.max(0, Math.min(Number(rng.max), Number(i)));
+  const it  = view[idx];
+  img.src = it.url;
+  meta.innerHTML = `<b>${it.ts || ''}</b> &nbsp; <code>${it.name}</code>`;
+  preloadFrom(idx+1);
+}
+function tick(){
+  const max = Number(rng.max);
+  if (!view.length || max < 0) return;
+
+  let i = Number(rng.value) + 1;
+
+  if (i > max) {
+    // reached the end: stop instead of loop
+    rng.value = String(max);
+    show(max);
+    stopPlay();
+    return;
+  }
+
+  rng.value = String(i);
+  show(i);
+}
+let last = 0, acc = 0, raf = null;
+function loop(t){
+  if (raf === null) return;
+  if (!last) last = t;
+  const dt = t - last; last = t;
+  const frameMs = 1000 / fpsVal;
+  acc += dt;
+  while (acc >= frameMs){ tick(); acc -= frameMs; }
+  raf = requestAnimationFrame(loop);
+}
+function startPlay(){
+  stopPlay();
+  fpsVal = Math.min(60, Math.max(1, Math.floor(Number(fpsInp.value) || 24)));
+  last = 0; acc = 0;
+  raf = requestAnimationFrame(loop);
+  writeSettingsToURL(); // keep fps in URL
+}
+function stopPlay(){ if (raf !== null){ cancelAnimationFrame(raf); raf = null; } }
+
+/* Refresh: hard reload with cache-busting param */
+refreshBtn.addEventListener('click', () => {
+  const p = new URLSearchParams(location.search);
+  p.set('_r', Date.now().toString());
+  location.replace(location.pathname + '?' + p.toString());
+});
+
+/* Events */
+document.getElementById('apply').addEventListener('click', loadList);
+rng.addEventListener('input', ()=> show(Number(rng.value)));
+document.getElementById('play').addEventListener('click', startPlay);
+document.getElementById('pause').addEventListener('click', stopPlay);
+fpsInp.addEventListener('change', ()=> { fpsVal = Math.min(60, Math.max(1, Math.floor(Number(fpsInp.value)||24))); writeSettingsToURL(); });
+granInp.addEventListener('change', writeSettingsToURL);
+startI.addEventListener('change', writeSettingsToURL);
+endI.addEventListener('change', writeSettingsToURL);
+
+/* Init */
+readSettingsFromURL();
+setUIEnabled(false);
+loadList();
+</script>
+</body>
+</html>
+
